@@ -476,27 +476,38 @@ class DahlquistIMEX():
 
         Per time-step, sweep :math:`k` and node :math:`m` (marching over
         :math:`m`), with :math:`\Delta t_m = q_m\Delta t` and
-        :math:`\iota_m = \lambda_I + \frac{\Delta t_m}{2}\lambda_E^2` :
+        :math:`\iota_m = \lambda_I + \frac{\Delta t_m}{2}\lambda_E^2`.
 
-        * predictor (:math:`k=0`), SI1(sPredictor) stages on the subinterval::
+        Predictor (:math:`k=0`), SI1(sPredictor) stages on the subinterval,
+        with :math:`u^{(0)}=u_{m-1}` (and :math:`u_{-1}=u_0`):
 
-            u^{(s)} = u_{m-1} + \Delta t_m\,\lambda_E\,u^{(s-1)},\quad
-            u^{(s)} = \frac{u^{(s)}}{1-\Delta t_m\iota_m}
+        .. math::
 
-          with :math:`u^{(0)}=u_{m-1}` (:math:`u_{-1}=u_0`),
-        * corrector (:math:`k\ge 1`), SI1(sCorrector) stages::
+            u^{(s)} = \frac{u_{m-1} + \Delta t_m\,\lambda_E\,u^{(s-1)}}
+                             {1-\Delta t_m\iota_m}
 
-            u^{(1)} = u_{m-1}^{k+1} + S_m^k
+        Corrector (:math:`k\ge 1`), SI1(sCorrector) stages:
+
+        .. math::
+
+            u^{(1)} = \frac{u_{m-1}^{k+1} + S_m^k
                 + \Delta t_m[\lambda_E u_{m-1}^{k+1} + \iota_m u^{(1)}]
-                - \Delta t_m[\lambda_E u_{m-1}^{k} + \iota_m u_m^{k}],
+                - \Delta t_m[\lambda_E u_{m-1}^{k} + \iota_m u_m^{k}]}
+                {1-\Delta t_m\iota_m}
 
-            u^{(2)} = u_{m-1}^{k+1} + S_m^k
+            u^{(2)} = \frac{u_{m-1}^{k+1} + S_m^k
                 + \Delta t_m[\lambda_E u^{(1)} + \iota_m u^{(2)}]
-                - \Delta t_m[\lambda_E u_m^{k} + \iota_m u_m^{k}],
+                - \Delta t_m[\lambda_E u_m^{k} + \iota_m u_m^{k}]}
+                {1-\Delta t_m\iota_m}
 
-          with :math:`S_m^k = \Delta t\sum_i w_{i,m}(\lambda_I+\lambda_E)u_i^k`,
-          :math:`w_{i,m}=\int_{\tau_{m-1}}^{\tau_m}\ell_i(\tau)d\tau`
-          (row :math:`m` of :math:`Q` minus row :math:`m-1`).
+        .. math::
+
+            S_m^k = \Delta t\sum_i w_{i,m}(\lambda_I+\lambda_E)u_i^k,
+            \qquad
+            w_{i,m}=\int_{\tau_{m-1}}^{\tau_m}\ell_i(\tau)\,d\tau
+
+        where :math:`w_{i,m}` is row :math:`m` of :math:`Q` minus row
+        :math:`m-1`.
 
         Parameters
         ----------

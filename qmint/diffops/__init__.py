@@ -110,7 +110,7 @@ class DiffOp():
 
 
     @classmethod
-    def test(cls, t0=0, dt=1e-1, eps=1e-3, instance=None):
+    def test(cls, t0=0, dt=1e-1, eps=1e-3, instance=None, evalFName="evalF"):
         """
         Class method to test the `DiffOp` implementation.
 
@@ -126,6 +126,10 @@ class DiffOp():
         instance :`DiffOp`, optional
             Instance to be tested. If not provided (`None`),
             an instance is created using the default constructor.
+        evalFName : str, optional
+            Name of the evaluation method that `fSolve` is expected to invert
+            (``"evalF"`` by default, ``"evalF_IM"`` for IMEX operators whose
+            `fSolve` only involves the implicit part). The default is "evalF".
         """
         if instance is None:
             try:
@@ -136,9 +140,9 @@ class DiffOp():
         u0 = instance.u0
         try:
             uEval = np.zeros_like(u0)
-            instance.evalF(u=u0, t=t0, out=uEval)
+            getattr(instance, evalFName)(u=u0, t=t0, out=uEval)
         except:
-            raise ValueError("evalF cannot be properly evaluated into an array like u0")
+            raise ValueError(f"{evalFName} cannot be properly evaluated into an array like u0")
 
         try:
             uEval *= -dt

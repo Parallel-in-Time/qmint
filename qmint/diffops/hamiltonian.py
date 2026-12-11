@@ -99,7 +99,7 @@ class HamiltonianOp(DiffOp):
             return None
 
         qMinus, qPlus = turningPoint(-1), turningPoint(1)
-        if qMinus is None or qPlus is None:
+        if None in (qMinus, qPlus):
             return None
 
         def smooth(phi):

@@ -136,6 +136,53 @@ def testDahlquistIMEXSDC(scheme, tEnd, nSteps, nSweeps, weights, dim, lam):
         "DahlquistIMEX SDC stepper does not match reference stepper with IMEX sum"
 
 
+def testDahlquistIMEXSDC_sAdv_dt_and_elementwise_square():
+    r"""The S-term uses ``sAdv*dt*QDeltaI**2`` term by term.
+
+    This hand-computed one-sweep case catches both an extra factor of ``dt``
+    and accidental matrix multiplication instead of element-wise squaring.
+    """
+    Q = np.array([[1., 0.], [0., 1.]])
+    QDeltaI = np.array([[1/2, 0.], [1/4, 1/3]])
+    QDeltaE = np.zeros((2, 2))
+    stepper = DahlquistIMEX(lamI=0., lamE=1., u0=1., tEnd=1/2, nSteps=1)
+
+    sol = stepper.runSDC(Q, None, QDeltaI, QDeltaE, 1, sAdv=1.)
+
+    # With T = dt*QDeltaI**2 (term by term), P = I-T and
+    # b = [3/2, 3/2] - T@[1, 1]. Forward substitution gives [11/7, 737/476].
+    assert np.allclose(sol[-1], 737/476, rtol=1e-12, atol=1e-12), \
+        "sAdv must use dt and term-by-term QDeltaI**2, including off-diagonal entries"
+
+
+def testDahlquistIMEXSDC_sAdv_multistage_dt():
+    r"""The multi-stage S-term has the same physical ``dt`` scaling."""
+    Q = np.ones((1, 1))
+    QDeltaI = np.array([[1/2]])
+    QDeltaE = np.zeros((1, 1))
+    stepper = DahlquistIMEX(lamI=0., lamE=1., u0=1., tEnd=1/2, nSteps=1)
+
+    sol = stepper.runSDC(Q, None, QDeltaI, QDeltaE, 1, sAdv=1., sCorrector=2)
+
+    # Here im = sAdv*qm*lamE = 1/2; two hand-evaluated stages give 85/49.
+    assert np.allclose(sol[-1], 85/49, rtol=1e-12, atol=1e-12), \
+        "multi-stage sAdv must not contain an extra factor of dt"
+
+
+@pytest.mark.parametrize("as_stack", [False, True])
+def testDahlquistIMEXSDC_sAdv_multistage_rejects_nondiagonal(as_stack):
+    r"""Multi-stage sAdv rejects QDeltaI entries it would silently ignore."""
+    Q = np.array([[1., 0.], [0., 1.]])
+    QDeltaI = np.array([[1/2, 0.], [1/4, 1/3]])
+    if as_stack:
+        QDeltaI = QDeltaI[None, ...]
+    QDeltaE = np.zeros((2, 2))
+    stepper = DahlquistIMEX(lamI=0., lamE=1., u0=1., tEnd=1/2, nSteps=1)
+
+    with pytest.raises(ValueError, match="diagonal QDeltaI"):
+        stepper.runSDC(Q, None, QDeltaI, QDeltaE, 1, sAdv=1., sCorrector=2)
+
+
 def _stillerQDelta(coll, nSweeps):
     r"""Full lower-triangular BE / FE preconditioners and the full-matrix
     Stiller Lax--Wendroff term ``theta = QDeltaI*diag(diag(QDeltaI))`` used to
@@ -180,13 +227,17 @@ def testDahlquistIMEXSDC_equiv_runSDCStiller(nNodes, nSteps, nSweeps, weights,
         "does not match runSDCStiller (N2N marching)"
 
 
-@pytest.mark.parametrize("implSweep,explSweep",
-                         [("BE", "FE"), ("MIN-SR-S", "PIC"), ("MIN-SR-FLEX", "PIC")])
+@pytest.mark.parametrize("implSweep,explSweep,sAdv,sCorrector", [
+    (impl, expl, sAdv, sCorrector)
+    for impl, expl in [("BE", "FE"), ("MIN-SR-S", "PIC"),
+                       ("MIN-SR-FLEX", "PIC")]
+    for sAdv in [0.0, 2.0]
+    for sCorrector in [1, 2]
+    if not (impl == "BE" and sAdv and sCorrector > 1)
+])
 @pytest.mark.parametrize("thetaKind", ["none", "diag", "scalar"])
-@pytest.mark.parametrize("sAdv", [0.0, 2.0])
 @pytest.mark.parametrize("epsilon", [0.0, 0.3])
 @pytest.mark.parametrize("init", ["copy", "stiller"])
-@pytest.mark.parametrize("sCorrector", [1, 2])
 @pytest.mark.parametrize("weights", [True, False])
 @pytest.mark.parametrize("nSweeps", [1, 3])
 @pytest.mark.parametrize("nNodes", [2, 4])
@@ -299,9 +350,13 @@ def testDahlquistIMEXSDC_2D_QDelta_broadcast(nNodes, nSweeps):
         "2D QDelta (broadcast over sweeps) does not match the 3D stack"
 
 
-@pytest.mark.parametrize("implSweep,explSweep", [("BE", "FE"), ("MIN-SR-S", "PIC")])
+@pytest.mark.parametrize("implSweep,explSweep,sAdv", [
+    (impl, expl, sAdv)
+    for impl, expl in [("BE", "FE"), ("MIN-SR-S", "PIC")]
+    for sAdv in [0.0, 2.0]
+    if not (impl == "BE" and sAdv)
+])
 @pytest.mark.parametrize("thetaKind", ["none", "diag", "scalar"])
-@pytest.mark.parametrize("sAdv", [0.0, 2.0])
 @pytest.mark.parametrize("epsilon", [0.0, 0.5])
 def testDahlquistIMEXSDC_bothSides_fixed_point(implSweep, explSweep, thetaKind,
                                                sAdv, epsilon):

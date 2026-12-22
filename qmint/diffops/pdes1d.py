@@ -171,8 +171,10 @@ class MassMatrixPDE1D(DiffOp):
         r"""Solve (M - a L + a*sEff * M effD1 diag(cadv)) u = M rhs.
 
         Adds the S-term (fraction sEff of the advection, frozen Jacobian cadv =
-        A_c(uRef)) to the implicit operator.  Per Fourier mode it adds
-        a*sEff*zE to zI, matching the runSDC sAdv term (per mode sAdv*q_m*zE)
+        A_c(uRef)) to the implicit operator.  Per Fourier mode the solve factor
+        is :math:`1-a(\lambda_I+s_{\rm Eff}\lambda_E)`.  With
+        :math:`a=\Delta t q_m` and :math:`s_{\rm Eff}=s_{\rm Adv}q_m`, this is
+        :math:`1-q_m(z_I+s_{\rm Adv}q_m z_E)`, matching the runSDC sAdv term
         (SDC-PA).  `a` is dimensional (subinterval size), sEff dimensionless.
         """
         cadv = self.stabCrefA(uRef)

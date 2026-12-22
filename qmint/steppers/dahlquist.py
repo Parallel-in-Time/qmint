@@ -375,12 +375,18 @@ class DahlquistIMEX():
             for :math:`\lambda_I` (default is 0)
         sAdv : float
             Fraction of the explicit advection moved into the implicit
-            preconditioner on BOTH sides of the sweep equation, i.e.
-            :math:`Q_\Delta^E \to Q_\Delta^E + s_{Adv}\,\Delta t\, Q_\Delta^I`
-            in both the preconditioner and the right-hand side; per mode and
-            node this adds :math:`s_{Adv}\, q_m\, z_E` to :math:`z_I` (with
-            :math:`q_m=(Q_\Delta^I)_{m,m}`), and the fixed point stays the
-            collocation solution (order preserved) (default is 0)
+            preconditioner on BOTH sides of the sweep equation.  The
+            contribution ``-sAdv * dt * QDeltaI**2 * lamE`` is subtracted in
+            both the preconditioner and the right-hand side; ``QDeltaI**2``
+            is term-by-term multiplication, not matrix multiplication.  For
+            a diagonal preconditioner with :math:`q_m=(Q_\Delta^I)_{m,m}`
+            and :math:`z_E=\Delta t\lambda_E`, the node solve factor is
+            :math:`1-q_m z_I-s_{Adv}q_m^2 z_E`, i.e. this adds
+            :math:`s_{Adv}q_m z_E` to :math:`z_I`.  The fixed point stays the
+            collocation solution (order preserved) (default is 0).  With
+            ``sCorrector>1``, ``QDeltaI`` must be diagonal; otherwise a
+            ``ValueError`` is raised because the marching sweep uses only its
+            diagonal entries.
         init : str
             Sweep initialization :math:`{\bf u}^0`.  ``"copy"`` (default) copies
             the step solution to all nodes.  ``"stiller"`` runs Stiller's
@@ -410,6 +416,13 @@ class DahlquistIMEX():
         """
         nNodes, Q, weights, QDeltaI, QDeltaE, nSweeps = check.checkCoeffSDC_IMEX(
             Q, weights, QDeltaI, QDeltaE, nSweeps)
+        if sAdv and sCorrector > 1:
+            qDiag = np.diagonal(QDeltaI, axis1=-2, axis2=-1)
+            QDeltaIDiag = np.eye(nNodes)[None, ...] * qDiag[..., None, :]
+            if not np.allclose(QDeltaI, QDeltaIDiag, rtol=0, atol=1e-14):
+                raise ValueError(
+                    "sAdv with sCorrector>1 requires diagonal QDeltaI; "
+                    "off-diagonal entries are ignored by the marching sweep")
         dt, lamI, lamE = self.dt, self.lamI, self.lamE
 
         if np.any(theta):
@@ -445,8 +458,8 @@ class DahlquistIMEX():
                  - epsilon * dt * QDeltaI * lamI[..., None, None, None]
                  # -- Stiller term (Lax-Wendrof)
                  - 0.5 * thetaMat * dt**2 * lamE[..., None, None, None]**2
-                 # -- partial Advection term
-                 - sAdv * dt**2 * (QDeltaI @ QDeltaI) * lamE[..., None, None, None]
+                 # -- partial advection term (term-by-term square)
+                 - sAdv * dt * QDeltaI**2 * lamE[..., None, None, None]
                 )
 
             if useForward and np.any(np.diagonal(P, axis1=-2, axis2=-1) == 0):
@@ -494,11 +507,11 @@ class DahlquistIMEX():
                     thD_k = np.diagonal(thetaMat[k])                   # (nNodes,)
                     # per-node implicit eigenvalue (incl. LW and S terms):
                     # thetaD[k,m] = q_m * theta_m  ->  im_m = lamI +
-                    # (theta_m/2) dt lamE^2 (+ sAdv q_m dt lamE)
+                    # (theta_m/2) dt lamE^2 (+ sAdv q_m lamE)
                     theta_m = np.where(qm_k != 0, thD_k/np.where(qm_k != 0, qm_k, 1), 0)
                     im_k = ((1 + epsilon)*lamI[..., None]
                             + 0.5*dt*theta_m*lamE[..., None]**2
-                            + sAdv*dt*qm_k*lamE[..., None])
+                            + sAdv*qm_k*lamE[..., None])
                     w = Q - np.vstack([np.zeros((1, nNodes)), Q[:-1]])  # w_{i,m}
                     lam = lamI + lamE
                     uNew = np.zeros_like(uSweep)
@@ -528,8 +541,8 @@ class DahlquistIMEX():
                      - epsilon * dt * QDeltaI[k] * lamI[..., None, None]
                      # -- Stiller term (Lax-Wendroff)
                      - 0.5 * dt**2 * thetaMat[k] * lamE[..., None, None]**2
-                     # -- partial advection term
-                     - sAdv * dt**2 * (QDeltaI[k] @ QDeltaI[k]) * lamE[..., None, None]
+                     # -- partial advection term (term-by-term square)
+                     - sAdv * dt * QDeltaI[k]**2 * lamE[..., None, None]
                      ) @ uSweep
                     )
 

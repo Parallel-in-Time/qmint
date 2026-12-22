@@ -6,6 +6,7 @@ import numpy as np
 from qmint.steppers.dahlquist import DahlquistIMEX
 from qmint.diffops import DiffOp
 from qmint.steppers.coeff import CoeffStepper
+import qmint.utils.check as check
 
 
 class DiffOpIMEX(DiffOp):
@@ -41,9 +42,9 @@ class CoeffSolverIMEX(CoeffStepper):
     def run(self, QI, wI, QE, wE, uNum=None):
         nNodes, QI, wI, QE, wE, useWeights = DahlquistIMEX.checkCoeff(QI, wI, QE, wE)
 
-        assert self.lowerTri(QI), \
+        assert check.lowerTri(QI), \
             "lower triangular matrix QI expected for non-linear IMEX solver"
-        assert self.lowerTri(QE, strict=True), \
+        assert check.lowerTri(QE, strict=True), \
             "strictly lower triangular matrix QE expected for non-linear IMEX solver"
         QI, QE = self.dt*QI, self.dt*QE
         if useWeights:
@@ -55,7 +56,7 @@ class CoeffSolverIMEX(CoeffStepper):
 
         rhs = np.zeros(self.uShape, dtype=self.dtype)
         fEvals = np.zeros((nNodes, *self.uShape), dtype=self.dtype)
-        fEvals2 = np.zeros((nNodes, *self.uShape), dtype=self.dtype)
+        fEvals2 = np.zeros_like(fEvals)
 
         times = np.linspace(self.t0, self.tEnd, self.nSteps+1)
         tau = QI.sum(axis=1)

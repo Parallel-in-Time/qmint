@@ -172,7 +172,7 @@ class MassMatrixPDE1D(DiffOp):
 
         Adds the S-term (fraction sEff of the advection, frozen Jacobian cadv =
         A_c(uRef)) to the implicit operator.  Per Fourier mode it adds
-        a*sEff*zE to zI, matching runDahlquistIMEXParStiller with sAdv=sEff*qm
+        a*sEff*zE to zI, matching the runSDC sAdv term (per mode sAdv*q_m*zE)
         (SDC-PA).  `a` is dimensional (subinterval size), sEff dimensionless.
         """
         cadv = self.stabCrefA(uRef)
@@ -191,7 +191,7 @@ class MassMatrixPDE1D(DiffOp):
         operator, with A_c^2 frozen (`stabCref`).  `a` and `theta` are both
         dimensional (e.g. a = theta = subinterval size).  Per Fourier mode it
         adds (theta/2)(a/dt_sub...) -- in dimensionless terms (theta/2) zE^2 to
-        zI, matching runDahlquistIMEXParStiller (parallel stabilized SDC-PS).
+        zI, matching the runSDC theta="stiller" term (parallel stabilized SDC-PS).
         """
         cref = self.stabCref(uRef)
         A = (self.denseM - a * self.denseL
@@ -224,7 +224,7 @@ class MassMatrixPDE1D(DiffOp):
         if self.spaceScheme == "FD":
             out[:] = self.matL @ u
         else:
-            out[:] = self.massSolve(self.matL @ u, out)
+            self.massSolve(self.matL @ u, out)  # massSolve writes into out
 
     def evalF_EX(self, u, t, out):
         """Explicit part M^{-1} N(u); overridden in subclasses."""

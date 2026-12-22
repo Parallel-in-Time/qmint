@@ -36,3 +36,6 @@ sitecustomize.py
 # Doc
 docs/_build
 docs/site.webmanifest
+
+# Bench
+bench/*.csv

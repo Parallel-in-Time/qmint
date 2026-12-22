@@ -15,7 +15,7 @@ from qmint.utils.plots import plotAdvDiffStability, plotAdvDiffMaxCFL
 # -----------------------------------------------------------------------------
 # Script parameters
 # -----------------------------------------------------------------------------
-scheme = "SDC44-T"
+scheme = "SDC44"
 params = IMEX_SCHEMES[scheme]
 
 # -- space discretization
@@ -29,8 +29,7 @@ diffOrder = 4
 if __name__ == "__main__":
 
     eigs = EigenvaluesIMEX()
-    (lamI, lamE), (cflAdv, meshPeclet) = \
-        eigs.getAdvDiff(advOrder, diffOrder)
+    (lamI, lamE), (cflAdv, meshPeclet) = eigs.getAdvDiff(advOrder, diffOrder)
 
     stab, error, suffix = runDahlquistIMEX(lamI, lamE, scheme, **params)
 

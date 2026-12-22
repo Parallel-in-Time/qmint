@@ -101,26 +101,6 @@ class CoeffStepper():
         self.diffOp.fSolve(a, rhs, t, out)
 
 
-    @staticmethod
-    def lowerTri(Q:np.ndarray, strict=False):
-        """
-        Check if a 2D matrix is lower triangular.
-
-        Parameters
-        ----------
-        Q : np.ndarray
-            Matrix to check.
-        strict : bool, optional
-            Check for strictly lower triangular matrix. The default is False.
-
-        Returns
-        -------
-        bool
-            Is the matrix (strictly) lower triangular or not.
-        """
-        return np.allclose(np.triu(Q, k=0 if strict else 1), np.zeros(Q.shape))
-
-
     def run(self, Q, weights, uNum=None, tInit=0):
         r"""
         Solve the ODE considering **lower-triangular** :math:`Q` coefficients.
@@ -177,7 +157,7 @@ class CoeffStepper():
         """
         nNodes, Q, weights = check.checkCoeff(Q, weights)
 
-        assert self.lowerTri(Q), "lower triangular matrix Q expected for non-linear solver"
+        assert check.lowerTri(Q), "lower triangular matrix Q expected for non-linear solver"
         Q = self.dt*Q
         if weights is not None:
             weights = self.dt*weights
@@ -287,7 +267,7 @@ class CoeffStepper():
         """
         nNodes, Q, weights, QDelta, nSweeps = check.checkCoeffSDC(Q, weights, QDelta, nSweeps)
         for qDelta in QDelta:
-            assert self.lowerTri(qDelta), \
+            assert check.lowerTri(qDelta), \
                 "lower triangular matrices QDelta expected for non-linear SDC solver"
 
         Q, QDelta = self.dt*Q, self.dt*QDelta

@@ -1,6 +1,28 @@
 import numpy as np
 
 
+def lowerTri(Q:np.ndarray, strict=False):
+    """
+    Check if a matrix is lower triangular (works on the last two axes,
+    so 3D stacks of matrices are checked matrix by matrix).
+
+    Parameters
+    ----------
+    Q : np.ndarray
+        Matrix (or stack of matrices) to check.
+    strict : bool, optional
+        Check for strictly lower triangular matrix. The default is False.
+
+    Returns
+    -------
+    bool
+        Is the matrix (strictly) lower triangular or not (upper triangle
+        must be zero up to an absolute tolerance of 1e-14).
+    """
+    return np.allclose(np.triu(Q, k=0 if strict else 1), np.zeros(Q.shape),
+                       rtol=0, atol=1e-14)
+
+
 def checkCoeff(Q, weights):
     """
     Check :math:`Q` coefficients and associated weights for a time-integration scheme.

@@ -1,4 +1,9 @@
 import numpy as np
+
+import qmint.utils as qmu
+if qmu.MPL_USE_AGG:
+    import matplotlib
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 # General matplotlib settings

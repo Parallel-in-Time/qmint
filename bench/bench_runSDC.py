@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 r"""
-Benchmark: :meth:`DahlquistIMEX.runSDC` vs :meth:`DahlquistIMEX.runSDC_2`.
+Benchmark: lower-triangular vs dense solves in :meth:`DahlquistIMEX.runSDC`.
 
 Both run the same IMEX SDC sweeps on lower-triangular preconditioners
-(MIN-SR-S implicit / PIC explicit, with Stiller's diagonal theta term), but
-`runSDC` builds and inverts (or solves) the full sweep matrix per mode while
-`runSDC_2` does a forward substitution over the nodes (no inverse).  This
-script measures the wall-clock time of one time-step for increasing sizes of
-the `lamI` / `lamE` vectors (number of trajectories solved in parallel),
-checks that both give the same result, prints a table and writes a CSV next
-to this script.
+(MIN-SR-S implicit / PIC explicit, with Stiller's diagonal theta term). The
+triangular path does a forward substitution over the nodes (no inverse); the
+dense path is selected by temporarily forcing the triangularity check to
+false. This script measures the wall-clock time of one time-step for
+increasing sizes of the `lamI` / `lamE` vectors (number of trajectories solved
+in parallel), checks that both give the same result, prints a table and writes
+a CSV next to this script.
 
 Run from the qmint root:  python bench/bench_runSDC.py
 """
 import os
 import time
+from unittest.mock import patch
 
 import numpy as np
 
@@ -29,7 +30,12 @@ REPEATS = 5                   # timed repetitions (average is kept)
 
 
 def runOnce(method, stepper, coll, qDeltaI, qDeltaE, nSweeps, theta, weights):
-    return getattr(stepper, method)(
+    if method == "dense":
+        with patch("qmint.steppers.dahlquist.check.lowerTri", return_value=False):
+            return stepper.runSDC(
+                coll.Q, weights, qDeltaI, qDeltaE, nSweeps,
+                theta=theta, init="copy", sPredictor=1, sCorrector=1)
+    return stepper.runSDC(
         coll.Q, weights, qDeltaI, qDeltaE, nSweeps,
         theta=theta, init="copy", sPredictor=1, sCorrector=1)
 
@@ -46,9 +52,9 @@ for nNodes, nSweeps in CONFIGS:
     theta = np.diagonal(qDeltaI[0])   # Stiller: theta_m = Delta t_m
     weights = coll.weights
 
-    print(f"runSDC vs runSDC_2 | nNodes={nNodes}, nSweeps={nSweeps}, "
+    print(f"runSDC forward vs dense | nNodes={nNodes}, nSweeps={nSweeps}, "
           f"nSteps={NSTEPS}, implSweep=MIN-SR-S, explSweep=PIC, theta=diag")
-    print(f"{'size':>8} | {'runSDC [s]':>12} | {'runSDC_2 [s]':>12} | "
+    print(f"{'size':>8} | {'forward [s]':>12} | {'dense [s]':>12} | "
           f"{'speedup':>8} | {'max|diff|':>10}")
     print("-" * 66)
 
@@ -59,7 +65,7 @@ for nNodes, nSweeps in CONFIGS:
 
         times = {}
         sols = {}
-        for method in ["runSDC", "runSDC_2"]:
+        for method in ["forward", "dense"]:
             # warmup
             runOnce(method, stepper, coll, qDeltaI, qDeltaE, nSweeps,
                     theta, weights)
@@ -71,18 +77,18 @@ for nNodes, nSweeps in CONFIGS:
                 tSum += time.perf_counter() - t0
             times[method] = tSum/REPEATS   # average over the repeated runs
 
-        diff = np.max(np.abs(sols["runSDC"] - sols["runSDC_2"]))
-        speedup = times["runSDC"]/times["runSDC_2"]
-        print(f"{n:>8} | {times['runSDC']:>12.4f} | {times['runSDC_2']:>12.4f} | "
+        diff = np.max(np.abs(sols["forward"] - sols["dense"]))
+        speedup = times["dense"]/times["forward"]
+        print(f"{n:>8} | {times['forward']:>12.4f} | {times['dense']:>12.4f} | "
               f"{speedup:>7.2f}x | {diff:>10.2e}")
-        rows.append((nNodes, nSweeps, n, times["runSDC"], times["runSDC_2"],
+        rows.append((nNodes, nSweeps, n, times["forward"], times["dense"],
                      speedup, diff))
     print()
 
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    "bench_runSDC.csv")
 with open(out, "w") as f:
-    f.write("nNodes,nSweeps,size,runSDC_s,runSDC_2_s,speedup,max_abs_diff\n")
+    f.write("nNodes,nSweeps,size,forward_s,dense_s,speedup,max_abs_diff\n")
     for nNodes, nSweeps, n, t1, t2, sp, diff in rows:
         f.write(f"{nNodes},{nSweeps},{n},{t1:.6f},{t2:.6f},{sp:.4f},{diff:.3e}\n")
 print(f"CSV written to {out}")

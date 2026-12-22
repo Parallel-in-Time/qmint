@@ -178,14 +178,6 @@ def testDahlquistIMEXSDC_equiv_runSDCStiller(nNodes, nSteps, nSweeps, weights,
     assert np.allclose(sol, ref, rtol=1e-9, atol=1e-12), \
         "runSDC (Z2N, full BE/FE + full-matrix theta, init='stiller') " \
         "does not match runSDCStiller (N2N marching)"
-    # BE/FE and the full-matrix theta are lower triangular, so runSDC_2
-    # (forward substitution, no inverse) must give the same result
-    sol2 = stepper.runSDC_2(coll.Q, w, qDeltaI, qDeltaE, nSweeps,
-                            theta=thetaFull, init="stiller",
-                            sPredictor=sPredictor, sCorrector=sCorrector)
-    assert np.allclose(sol2, ref, rtol=1e-9, atol=1e-12), \
-        "runSDC_2 (forward substitution) does not match runSDCStiller " \
-        "(N2N marching) for lower-triangular BE/FE preconditioners"
 
 
 @pytest.mark.parametrize("implSweep,explSweep",
@@ -198,13 +190,12 @@ def testDahlquistIMEXSDC_equiv_runSDCStiller(nNodes, nSteps, nSweeps, weights,
 @pytest.mark.parametrize("weights", [True, False])
 @pytest.mark.parametrize("nSweeps", [1, 3])
 @pytest.mark.parametrize("nNodes", [2, 4])
-def testDahlquistIMEXSDC_2_equiv_runSDC(implSweep, explSweep, thetaKind, sAdv,
-                                        epsilon, init, sCorrector, weights,
-                                        nSweeps, nNodes):
-    r"""runSDC_2 (lower-triangular QDelta assumed, forward substitution over
-    the nodes, no preconditioner inverse) must give the same result as runSDC
-    for lower-triangular QDelta matrices, for all the both-sides additional
-    terms and initializations."""
+def testDahlquistIMEXSDC_forward_equiv_dense(implSweep, explSweep, thetaKind, sAdv,
+                                             epsilon, init, sCorrector, weights,
+                                             nSweeps, nNodes, monkeypatch):
+    r"""Automatic forward substitution for lower-triangular QDelta matrices
+    must match the dense inverse/solve path, without calling inv or solve,
+    for all the both-sides additional terms and initializations."""
     coll = Q_GENERATORS["Collocation"](nNodes=nNodes, nodeType="LEGENDRE",
                                         quadType="RADAU-RIGHT")
     sweeps = [k+1 for k in range(nSweeps)]
@@ -223,20 +214,35 @@ def testDahlquistIMEXSDC_2_equiv_runSDC(implSweep, explSweep, thetaKind, sAdv,
     w = coll.weights if weights else None
 
     stepper = DahlquistIMEX(lamI, lamE, 1, tEnd=1, nSteps=2)
-    ref = stepper.runSDC(coll.Q, w, qDeltaI, qDeltaE, nSweeps,
-                         theta=theta, epsilon=epsilon, sAdv=sAdv,
-                         init=init, sPredictor=2, sCorrector=sCorrector)
-    sol = stepper.runSDC_2(coll.Q, w, qDeltaI, qDeltaE, nSweeps,
-                           theta=theta, epsilon=epsilon, sAdv=sAdv,
-                           init=init, sPredictor=2, sCorrector=sCorrector)
+    with monkeypatch.context() as m:
+        m.setattr("qmint.steppers.dahlquist.check.lowerTri", lambda Q: False)
+        ref = stepper.runSDC(coll.Q, w, qDeltaI, qDeltaE, nSweeps,
+                             theta=theta, epsilon=epsilon, sAdv=sAdv,
+                             init=init, sPredictor=2, sCorrector=sCorrector)
+
+    def noLinearSolve(*args, **kwargs):
+        raise AssertionError("triangular runSDC called inv or solve")
+
+    with monkeypatch.context() as m:
+        m.setattr(np.linalg, "inv", noLinearSolve)
+        m.setattr(np.linalg, "solve", noLinearSolve)
+        sol = stepper.runSDC(coll.Q, w, qDeltaI, qDeltaE, nSweeps,
+                             theta=theta, epsilon=epsilon, sAdv=sAdv,
+                             init=init, sPredictor=2, sCorrector=sCorrector)
     assert np.allclose(sol, ref, rtol=1e-9, atol=1e-12), \
-        "runSDC_2 does not match runSDC for lower-triangular QDelta matrices"
+        "forward substitution does not match the dense runSDC path"
 
 
-def testDahlquistIMEXSDC_2_raises_on_dense_QDelta():
-    r"""runSDC_2 must reject dense (non lower-triangular) QDelta matrices and
-    a non-triangular 2D theta with sCorrector=1 (the forward substitution
-    would be wrong); runSDC accepts them."""
+def testDahlquistIMEXSDC_singular_triangular_raises():
+    r"""A singular triangular preconditioner must not silently produce inf."""
+    Q = np.ones((1, 1))
+    stepper = DahlquistIMEX(lamI=1.0, lamE=0.0, u0=1.0, tEnd=1.0, nSteps=1)
+    with pytest.raises(np.linalg.LinAlgError):
+        stepper.runSDC(Q, None, Q, Q, 1)
+
+
+def testDahlquistIMEXSDC_dense_fallback(monkeypatch):
+    r"""Dense QDelta and theta matrices must use the dense solve path."""
     coll = Q_GENERATORS["Collocation"](nNodes=4, nodeType="LEGENDRE",
                                         quadType="RADAU-RIGHT")
     sweeps = [1, 2]
@@ -244,27 +250,29 @@ def testDahlquistIMEXSDC_2_raises_on_dense_QDelta():
     qDeltaE = QDELTA_GENERATORS["PIC"](qGen=coll).genCoeffs(k=sweeps)
     lamI = -np.ones(3)
     lamE = 1j*np.ones(3)
-    stepper = DahlquistIMEX(lamI, lamE)
+    stepper = DahlquistIMEX(lamI, lamE, 1, 1, 2)
 
-    # dense QDeltaI (= Q) must raise
-    with pytest.raises(ValueError):
-        stepper.runSDC_2(coll.Q, None, coll.Q, qDeltaE, 2)
-    # dense QDeltaE must raise
-    with pytest.raises(ValueError):
-        stepper.runSDC_2(coll.Q, None, qDeltaI, coll.Q, 2)
-    # dense 2D theta with sCorrector=1 must raise
-    with pytest.raises(ValueError):
-        stepper.runSDC_2(coll.Q, None, qDeltaI, qDeltaE, 2, theta=coll.Q)
-    # ... but is accepted with sCorrector=2 (marching corrector uses only the
-    # diagonal of thetaMat) and matches runSDC
-    ref = stepper.runSDC(coll.Q, None, qDeltaI, qDeltaE, 2, theta=coll.Q,
-                         sCorrector=2)
-    sol = stepper.runSDC_2(coll.Q, None, qDeltaI, qDeltaE, 2, theta=coll.Q,
-                           sCorrector=2)
+    sol = stepper.runSDC(coll.Q, coll.weights, coll.Q, coll.Q, 2)
+    ref = np.array([solveDahlquistSDC(lam, 1, 1, 2, 2, coll.Q, coll.Q, coll.weights)
+                    for lam in lamI + lamE]).T
     assert np.allclose(sol, ref, rtol=1e-9, atol=1e-12), \
-        "runSDC_2 with sCorrector=2 and full theta does not match runSDC"
-    # runSDC accepts the dense matrices without error
-    stepper.runSDC(coll.Q, None, coll.Q, coll.Q, 2, theta=coll.Q)
+        "dense QDelta does not match the reference SDC stepper"
+
+    realInv = np.linalg.inv
+    called = False
+
+    def spyInv(*args, **kwargs):
+        nonlocal called
+        called = True
+        return realInv(*args, **kwargs)
+
+    monkeypatch.setattr(np.linalg, "inv", spyInv)
+    for qI, qE, theta in [(coll.Q, qDeltaE, 0),
+                          (qDeltaI, coll.Q, 0),
+                          (qDeltaI, qDeltaE, coll.Q)]:
+        called = False
+        stepper.runSDC(coll.Q, None, qI, qE, 2, theta=theta)
+        assert called, "dense input did not select the dense solve path"
 
 
 @pytest.mark.parametrize("nSweeps", [1, 3])

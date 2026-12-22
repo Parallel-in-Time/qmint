@@ -318,6 +318,9 @@ class DahlquistIMEX():
                sAdv=0, init="copy", sPredictor=1, sCorrector=1):
         r"""
         Run the time-stepper for all :math:`\lambda_I` and :math:`\lambda_E` using SDC sweeps.
+        Lower-triangular sweep matrices use forward substitution over the nodes,
+        without inversion or a linear solve. Dense matrices reuse an inverse when
+        well conditioned, and fall back to a direct solve otherwise.
         For each time-step and sweep :math:`k` it solves :
 
         .. math::
@@ -426,32 +429,40 @@ class DahlquistIMEX():
         else:
             thetaMat = np.zeros((nSweeps, nNodes, nNodes))
 
-        # Preconditioner for each sweeps
-        P = (np.eye(nNodes)[None, ...]
-             - dt * QDeltaI * lamI[..., None, None, None]
-             - dt * QDeltaE * lamE[..., None, None, None]
-             # -- additional terms
-             - epsilon * dt * QDeltaI * lamI[..., None, None, None]     # --> numerical diffusion
-             - 0.5 * thetaMat * dt**2 * lamE[..., None, None, None]**2  # --> Stiller term
-             - sAdv * dt**2 * (QDeltaI @ QDeltaI) * lamE[..., None, None, None]  # --> Advection term
-            )
+        # Forward substitution avoids inversion/solve for triangular systems.
+        useForward = (sCorrector == 1
+                      and check.lowerTri(QDeltaI)
+                      and check.lowerTri(QDeltaE)
+                      and check.lowerTri(thetaMat))
+        useInv = False
+        if sCorrector == 1:
+            # Preconditioner for each sweep
+            P = (np.eye(nNodes)[None, ...]
+                 - dt * QDeltaI * lamI[..., None, None, None]
+                 - dt * QDeltaE * lamE[..., None, None, None]
+                 # Additional sweeper terms
+                 # -- numerical diffusion
+                 - epsilon * dt * QDeltaI * lamI[..., None, None, None]
+                 # -- Stiller term (Lax-Wendrof)
+                 - 0.5 * thetaMat * dt**2 * lamE[..., None, None, None]**2
+                 # -- partial Advection term
+                 - sAdv * dt**2 * (QDeltaI @ QDeltaI) * lamE[..., None, None, None]
+                )
 
-        # P does not depend on the time-step, so its inverse is computed once
-        # and reused for all sweeps and all time-steps (batched matmul instead
-        # of a batched solve per sweep: ~4x faster for one step, more when
-        # amortized over several steps).  Works for any QDelta (dense included),
-        # but solving via an explicit inverse loses accuracy if P is badly
-        # conditioned, so fall back to np.linalg.solve in that case (cheap
-        # condition estimate from the inverse we just computed: inf-norms).
-        try:
-            PInv = np.linalg.inv(P)
-            condEst = (np.abs(P).sum(axis=-1).max(axis=-1)
-                       * np.abs(PInv).sum(axis=-1).max(axis=-1)).max()
-            useInv = bool(condEst < 1e12)
-        except np.linalg.LinAlgError:
-            # exactly singular P: fall back to solve
-            PInv = None
-            useInv = False
+            if useForward and np.any(np.diagonal(P, axis1=-2, axis2=-1) == 0):
+                # Preserve the dense path's LinAlgError for singular systems.
+                useForward = False
+
+            if not useForward:
+                # Reuse a well-conditioned inverse, else use np.linalg.solve.
+                try:
+                    PInv = np.linalg.inv(P)
+                    condEst = (np.abs(P).sum(axis=-1).max(axis=-1)
+                               * np.abs(PInv).sum(axis=-1).max(axis=-1)).max()
+                    useInv = bool(condEst < 1e12)
+                except np.linalg.LinAlgError:
+                    # Exactly singular P: fall back to solve.
+                    PInv = None
 
         uNum = np.zeros((self.nSteps+1, *self.uShape), dtype=self.dtype)
         uNum[0] = self.u0
@@ -508,226 +519,33 @@ class DahlquistIMEX():
                     uNodes = uNew
                     continue
 
-                b = (uNum[i][..., None, None]
-                     + lamI[..., None, None] * dt * (Q - QDeltaI[k]) @ uSweep
-                     + lamE[..., None, None] * dt * (Q - QDeltaE[k]) @ uSweep
-                     # -- additional terms
-                     - epsilon * lamI[..., None, None] * dt * (QDeltaI[k] @ uSweep)                 # --> numerical diffusion
-                     - 0.5 * dt**2 * lamE[..., None, None]**2 * (thetaMat[k] @ uSweep)              # --> Stiller term
-                     - sAdv * dt**2 * lamE[..., None, None]*(QDeltaI[k] @ QDeltaI[k] @ uSweep)      # --> Advection term
+                # RHS of the sweep update solve
+                b = (uNum[i][..., None, None] + (
+                     + lamI[..., None, None] * dt * (Q - QDeltaI[k])
+                     + lamE[..., None, None] * dt * (Q - QDeltaE[k])
+                     # Additional sweeper terms
+                     # -- numerical diffusion
+                     - epsilon * dt * QDeltaI[k] * lamI[..., None, None]
+                     # -- Stiller term (Lax-Wendroff)
+                     - 0.5 * dt**2 * thetaMat[k] * lamE[..., None, None]**2
+                     # -- partial advection term
+                     - sAdv * dt**2 * (QDeltaI[k] @ QDeltaI[k]) * lamE[..., None, None]
+                     ) @ uSweep
                     )
 
-                # b has shape [..., nNodes, 1]
-                # PInv[k] has shape [..., nNodes, nNodes]
-                # output has shape [..., nNodes, 1]
-                if useInv:
+                if useForward:
+                    # P[..., k] is lower triangular: forward substitution.
+                    uNew = np.zeros_like(uSweep)
+                    for m in range(nNodes):
+                        rhs = b[..., m, 0]
+                        if m > 0:
+                            rhs = rhs - np.sum(P[..., k, m, :m]*uNew[..., :m, 0], axis=-1)
+                        uNew[..., m, 0] = rhs/P[..., k, m, m]
+                    uNodes = uNew
+                elif useInv:
                     uNodes = PInv[..., k, :, :] @ b
                 else:
                     uNodes = np.linalg.solve(P[..., k, :, :], b)
-
-            uNodes = uNodes[..., :, 0]  # back to shape [..., nNodes]
-
-            if weights is None:
-                uNum[i+1] = uNodes[..., -1]
-            else:
-                uNum[i+1] = uNum[i]
-                uNum[i+1] += self.dt*np.dot(
-                    (self.lamI[..., None] + self.lamE[..., None])*uNodes, weights)
-
-        return uNum
-
-
-    def runSDC_2(self, Q, weights, QDeltaI, QDeltaE, nSweeps, theta=0, epsilon=0,
-                 sAdv=0, init="copy", sPredictor=1, sCorrector=1):
-        r"""
-        Run the IMEX SDC sweeps assuming **lower-triangular** :math:`Q_\Delta`
-        matrices (the general SDC case), so that the sweep matrix is lower
-        triangular and each sweep is a forward substitution over the nodes:
-        the preconditioner is **never inverted** (and never solved), each
-        node update costs :math:`O(M)` per mode instead of :math:`O(M^3)`.
-
-        Same sweeps, parameters and results as :meth:`runSDC` (which it
-        reproduces exactly, up to round-off, for lower-triangular
-        :math:`Q_\Delta^I`, :math:`Q_\Delta^E` and a triangular ``theta``);
-        use :meth:`runSDC` for dense :math:`Q_\Delta` matrices.
-
-        Per time-step and sweep :math:`k`, the zero-to-node system
-
-        .. math::
-
-            P_k {\bf u}^{k+1} = {\bf b}_k,
-            \qquad
-            P_k = I - \Delta t Q_\Delta^I[k]\lambda_I(1+\epsilon)
-            - \Delta t Q_\Delta^E[k]\lambda_E
-            - \tfrac{1}{2}\theta_{\rm mat}[k]\Delta t^2\lambda_E^2
-            - s_{Adv} Q_\Delta^I[k]^2\Delta t^2\lambda_E,
-
-        is lower triangular, and node :math:`m` is computed from
-        :math:`b_m`, the already computed :math:`u_j^{k+1}` (:math:`j<m`)
-        and row :math:`m` of :math:`P_k`.
-
-        Parameters
-        ----------
-        Q : 2D array-like
-            The :math:`Q` coefficients.
-        weights : 1D array-like or none
-            Quadrature weights associated to the nodes. If None, last node is
-            used for the step update.
-        QDeltaI : 2D or 3D array-like
-            Lower-triangular :math:`Q_\Delta^I` coefficients (3D if changes
-            with sweeps).  A `ValueError` is raised if the upper triangle is
-            not zero.
-        QDeltaE : 2D or 3D array-like
-            Lower-triangular :math:`Q_\Delta^E` coefficients (3D if changes
-            with sweeps).
-        nSweeps : int
-            Number of sweeps.
-        theta : float, 1D array-like of length nNodes, or 2D (nNodes, nNodes)
-            Stiller's Lax--Wendroff term, added on BOTH sides (see
-            :meth:`runSDC`).  Scalar or 1D array gives the node-local
-            diagonal form; a 2D matrix is allowed only if lower triangular
-            (with ``sCorrector=1``; with ``sCorrector>1`` only its diagonal
-            is used by the marching corrector, so any 2D matrix is fine).
-        epsilon : float
-            Coefficient of the multiplicative factor :math:`(1+\epsilon)`
-            for :math:`\lambda_I`, on BOTH sides (default is 0)
-        sAdv : float
-            Fraction of the explicit advection moved into the implicit
-            preconditioner on BOTH sides (default is 0)
-        init : str
-            Sweep initialization: ``"copy"`` (default) or ``"stiller"`` (see
-            :meth:`runSDC`).
-        sPredictor : int
-            Number of stages of the SI1 predictor when ``init="stiller"``
-            (default is 1)
-        sCorrector : int
-            Number of stages of the SI1 corrector per sweep (default is 1).
-            With ``sCorrector>1`` each sweep is done in marching
-            (node-to-node) form, as in :meth:`runSDC`.
-
-        Returns
-        -------
-        uNum : np.ndarray
-            The solution at each time-steps (+ initial solution).
-        """
-        nNodes, Q, weights, QDeltaI, QDeltaE, nSweeps = check.checkCoeffSDC_IMEX(
-            Q, weights, QDeltaI, QDeltaE, nSweeps)
-        dt, lamI, lamE = self.dt, self.lamI, self.lamE
-
-        if np.any(theta):
-            thetaArr = np.asarray(theta, dtype=float)
-            if thetaArr.ndim == 2:
-                # full (nNodes, nNodes) LW matrix, same for all sweeps
-                thetaMat = np.broadcast_to(thetaArr[None, :, :],
-                                           (nSweeps, nNodes, nNodes))
-            else:
-                # node-local diagonal form, thetaD[k,m] = theta_m*(QDeltaI[k])[m,m]
-                thetaM = np.broadcast_to(np.atleast_1d(thetaArr), (nNodes,))
-                qDiag = np.diagonal(QDeltaI, axis1=-2, axis2=-1)  # (nSweeps, nNodes)
-                thetaD = qDiag * thetaM[None, :]  # (nSweeps, nNodes)
-                thetaMat = np.eye(nNodes)[None, :, :] * thetaD[..., None, :]
-        else:
-            thetaMat = np.zeros((nSweeps, nNodes, nNodes))
-
-        # Contract: lower-triangular preconditioners, so that the sweep matrix
-        # P below is lower triangular and each sweep is a forward substitution
-        # (no inverse, no linear solve).  A 2D theta keeps P triangular only if
-        # it is itself lower triangular; with sCorrector>1 the marching
-        # corrector uses only the diagonal of thetaMat, so P is not needed.
-        if not (check.lowerTri(QDeltaI) and check.lowerTri(QDeltaE)):
-            raise ValueError(
-                "runSDC_2 requires lower-triangular QDeltaI/QDeltaE matrices; "
-                "use runSDC for dense QDelta matrices")
-        if sCorrector == 1 and not check.lowerTri(thetaMat):
-            raise ValueError(
-                "runSDC_2 with sCorrector=1 requires a lower-triangular theta "
-                "(scalar or 1D array); use runSDC or sCorrector>1 for a full "
-                "theta matrix")
-
-        # Sweep (preconditioner) matrix, lower triangular; only its rows are
-        # used in the forward substitution below, it is never inverted
-        if sCorrector == 1:
-            P = (np.eye(nNodes)[None, ...]
-                 - dt * QDeltaI * lamI[..., None, None, None]
-                 - dt * QDeltaE * lamE[..., None, None, None]
-                 # -- additional terms
-                 - epsilon * dt * QDeltaI * lamI[..., None, None, None]     # --> numerical diffusion
-                 - 0.5 * thetaMat * dt**2 * lamE[..., None, None, None]**2  # --> Stiller term
-                 - sAdv * dt**2 * (QDeltaI @ QDeltaI) * lamE[..., None, None, None]  # --> Advection term
-                )
-
-        uNum = np.zeros((self.nSteps+1, *self.uShape), dtype=self.dtype)
-        uNum[0] = self.u0
-
-        for i in range(self.nSteps):
-
-            # Sweep initialization
-            if init == "stiller":
-                uNodes = self._predictorStiller(Q, uNum[i], sPredictor)
-            else:
-                # Copy initialization
-                uNodes = np.ones(nNodes)*uNum[i][..., None]
-
-            uNodes = uNodes[..., :, None]   # shape [..., nNodes, 1]
-            for k in range(nSweeps):
-
-                uSweep = uNodes   # sweep input u^k, shape [..., nNodes, 1]
-
-                if sCorrector > 1:
-                    # Multi-stage SI1 corrector: marching (node-to-node) sweep
-                    # over m with sCorrector stages per subinterval, as in
-                    # runSDCStiller.  Uses only the diagonal of QDeltaI[k]
-                    # (q_m) and the diagonal of thetaMat[k]; QDeltaE[k] is not
-                    # needed (the explicit part is evaluated at the left node
-                    # for stage 0, at the previous stage for stages s>=1).
-                    qm_k = np.diagonal(QDeltaI[k])                     # (nNodes,)
-                    thD_k = np.diagonal(thetaMat[k])                   # (nNodes,)
-                    # per-node implicit eigenvalue (incl. LW and S terms):
-                    # thetaD[k,m] = q_m * theta_m  ->  im_m = lamI +
-                    # (theta_m/2) dt lamE^2 (+ sAdv q_m dt lamE)
-                    theta_m = np.where(qm_k != 0, thD_k/np.where(qm_k != 0, qm_k, 1), 0)
-                    im_k = ((1 + epsilon)*lamI[..., None]
-                            + 0.5*dt*theta_m*lamE[..., None]**2
-                            + sAdv*dt*qm_k*lamE[..., None])
-                    w = Q - np.vstack([np.zeros((1, nNodes)), Q[:-1]])  # w_{i,m}
-                    lam = lamI + lamE
-                    uNew = np.zeros_like(uSweep)
-                    for m in range(nNodes):
-                        um1New = uNew[..., m-1, 0] if m > 0 else uNum[i]
-                        um1Old = uSweep[..., m-1, 0] if m > 0 else uNum[i]
-                        denom = 1 - dt*qm_k[m]*im_k[..., m]
-                        S = dt*np.einsum("j,...j->...", w[m],
-                                         lam[..., None]*uSweep[..., 0])
-                        us = um1New
-                        for s in range(sCorrector):
-                            exNew = um1New if s == 0 else us
-                            exOld = um1Old if s == 0 else uSweep[..., m, 0]
-                            us = (um1New + S + dt*qm_k[m]*lamE*exNew
-                                  - dt*qm_k[m]*(lamE*exOld
-                                                + im_k[..., m]*uSweep[..., m, 0]))/denom
-                        uNew[..., m, 0] = us
-                    uNodes = uNew
-                    continue
-
-                b = (uNum[i][..., None, None]
-                     + lamI[..., None, None] * dt * (Q - QDeltaI[k]) @ uSweep
-                     + lamE[..., None, None] * dt * (Q - QDeltaE[k]) @ uSweep
-                     # -- additional terms
-                     - epsilon * lamI[..., None, None] * dt * (QDeltaI[k] @ uSweep)                 # --> numerical diffusion
-                     - 0.5 * dt**2 * lamE[..., None, None]**2 * (thetaMat[k] @ uSweep)              # --> Stiller term
-                     - sAdv * dt**2 * lamE[..., None, None]*(QDeltaI[k] @ QDeltaI[k] @ uSweep)      # --> Advection term
-                    )
-
-                # b has shape [..., nNodes, 1]; P[..., k] is lower triangular,
-                # so forward substitution over the nodes (no inverse, no solve):
-                # u_m = (b_m - sum_{j<m} P[k,m,j] u_j) / P[k,m,m]
-                uNew = np.zeros_like(uSweep)
-                for m in range(nNodes):
-                    rhs = b[..., m, 0]
-                    if m > 0:
-                        rhs = rhs - np.sum(P[..., k, m, :m]*uNew[..., :m, 0], axis=-1)
-                    uNew[..., m, 0] = rhs/P[..., k, m, m]
-                uNodes = uNew
 
             uNodes = uNodes[..., :, 0]  # back to shape [..., nNodes]
 

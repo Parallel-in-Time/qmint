@@ -33,6 +33,14 @@ DIFF_COMPACT = {
     6: (2/11, 12/11, 3/11),
     }
 
+DISCR_LABEL = {
+    ("FD", 2): "2nd-order centered FD",
+    ("FD", 4): "4th-order centered FD",
+    ("FD", 6): "6th-order centered FD",
+    ("COMPACT", 2): "2nd-order compact",
+    ("COMPACT", 4): "4th-order compact",
+    ("COMPACT", 6): "6th-order compact",
+    }
 
 def getFourierSymbol(deriv, order, spaceScheme="FD"):
 
@@ -271,10 +279,10 @@ IMEX_SCHEMES = {
     # the collocation solution (order preserved), node updates stay decoupled.
     "SDC23-PA":
         dict(nNodes=2, nSweeps=3, implSweep="MIN-SR-S", explSweep="PIC",
-             nodeType="LEGENDRE", quadType="RADAU-RIGHT", theta=0, sAdv=2.0),
+             nodeType="LEGENDRE", quadType="RADAU-RIGHT", sAdv=2.0),
     "SDC44-PA":
         dict(nNodes=4, nSweeps=4, implSweep="MIN-SR-S", explSweep="PIC",
-             nodeType="LEGENDRE", quadType="RADAU-RIGHT", theta=0, sAdv=2.0),
+             nodeType="LEGENDRE", quadType="RADAU-RIGHT", sAdv=2.0),
     }
 
 

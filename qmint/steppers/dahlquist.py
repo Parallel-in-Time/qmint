@@ -416,6 +416,7 @@ class DahlquistIMEX():
         """
         nNodes, Q, weights, QDeltaI, QDeltaE, nSweeps = check.checkCoeffSDC_IMEX(
             Q, weights, QDeltaI, QDeltaE, nSweeps)
+
         if sAdv and sCorrector > 1:
             qDiag = np.diagonal(QDeltaI, axis1=-2, axis2=-1)
             QDeltaIDiag = np.eye(nNodes)[None, ...] * qDiag[..., None, :]
@@ -423,6 +424,7 @@ class DahlquistIMEX():
                 raise ValueError(
                     "sAdv with sCorrector>1 requires diagonal QDeltaI; "
                     "off-diagonal entries are ignored by the marching sweep")
+
         dt, lamI, lamE = self.dt, self.lamI, self.lamE
 
         if np.any(theta):
@@ -445,9 +447,10 @@ class DahlquistIMEX():
         # Forward substitution avoids inversion/solve for triangular systems.
         useForward = (sCorrector == 1
                       and check.lowerTri(QDeltaI)
-                      and check.lowerTri(QDeltaE)
+                      and check.lowerTri(QDeltaE, strict=True)
                       and check.lowerTri(thetaMat))
         useInv = False
+
         if sCorrector == 1:
             # Preconditioner for each sweep
             P = (np.eye(nNodes)[None, ...]
@@ -456,7 +459,7 @@ class DahlquistIMEX():
                  # Additional sweeper terms
                  # -- numerical diffusion
                  - epsilon * dt * QDeltaI * lamI[..., None, None, None]
-                 # -- Stiller term (Lax-Wendrof)
+                 # -- Stiller term (Lax-Wendroff)
                  - 0.5 * thetaMat * dt**2 * lamE[..., None, None, None]**2
                  # -- partial advection term (term-by-term square)
                  - sAdv * dt * QDeltaI**2 * lamE[..., None, None, None]

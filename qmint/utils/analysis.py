@@ -161,31 +161,6 @@ IMEX_SCHEMES = {
             quadType="RADAU-RIGHT",
             theta=0.5,
         ),
-    # Stiller's original semi-implicit SDC (SDC-SI): classical marching sweeps
-    # with BE (implicit) / FE (explicit) preconditioners, plus the Lax--Wendroff
-    # term (theta_m/2) lamE^2 with theta_m = Delta t_m (= diag(QDeltaI) in units
-    # of dt) on BOTH sides of each node equation (runSDC theta="stiller").
-    # Fixed point = collocation solution (order preserved).
-    "SDC23-ST":
-        dict(
-            nNodes = 2,
-            nSweeps = 3,
-            implSweep = "BE",
-            explSweep = "FE",
-            nodeType="LEGENDRE",
-            quadType="RADAU-RIGHT",
-            theta="stiller",
-        ),
-    "SDC44-ST":
-        dict(
-            nNodes = 4,
-            nSweeps = 4,
-            implSweep = "BE",
-            explSweep = "FE",
-            nodeType="LEGENDRE",
-            quadType="RADAU-RIGHT",
-            theta="stiller",
-        ),
     # Stiller's original semi-implicit SDC (SDC-SI), expressed as zero-to-node
     # runSDC sweeps (equivalent to DahlquistIMEX.runSDCStiller with
     # sCorrector=1): full BE (implicit) / FE (explicit) preconditioners, the
@@ -199,35 +174,29 @@ IMEX_SCHEMES = {
     "SDC23-S":
         dict(
             nNodes = 2,
-            nSweeps = 2,
+            nSweeps = 3,
             implSweep = "BE",
             explSweep = "FE",
             nodeType="LEGENDRE",
             quadType="RADAU-RIGHT",
-            theta="stillerFull",
-            init="stiller",
-            sPredictor=1,
-            sCorrector=1,
+            theta="stiller",
         ),
-    "SDC26-S":
-        dict(
-            nNodes = 6,
-            nSweeps = 14,
-            implSweep = "BE",
-            explSweep = "FE",
-            nodeType="LEGENDRE",
-            quadType="RADAU-RIGHT",
-            theta="stillerFull",
-            init="stiller",
-            sPredictor=2,
-            sCorrector=2,
-        ),
-    # Stiller's Table 1 order-7 configuration: M=4 Radau points, K=8 sweeps
-    # (1 predictor + 7 correctors) with the two-stage SI1(2) -- A-/L-stable
     "SDC44-S":
         dict(
             nNodes = 4,
-            nSweeps = 7,
+            nSweeps = 4,
+            implSweep = "BE",
+            explSweep = "FE",
+            nodeType="LEGENDRE",
+            quadType="RADAU-RIGHT",
+            theta="stiller",
+        ),
+    # Stiller's Table 1 order-7 configuration: M=4 Radau points, K=8 sweeps
+    # (1 predictor + 7 correctors) with the two-stage SI1(2) -- A-/L-stable
+    "SDC44-S2":
+        dict(
+            nNodes = 4,
+            nSweeps = 4,
             implSweep = "BE",
             explSweep = "FE",
             nodeType="LEGENDRE",
@@ -236,30 +205,6 @@ IMEX_SCHEMES = {
             init="stiller",
             sPredictor=2,
             sCorrector=2,
-        ),
-    # Marching sweeps with the both-sides S-term: fraction sAdv of the advection
-    # moved into the implicit preconditioner (runSDC sAdv parameter)
-    "SDC23-SA":
-        dict(
-            nNodes = 2,
-            nSweeps = 3,
-            implSweep = "MIN-SR-S",
-            explSweep = "PIC",
-            nodeType="LEGENDRE",
-            quadType="RADAU-RIGHT",
-            theta=0,
-            sAdv=2.0,
-        ),
-    "SDC44-SA":
-        dict(
-            nNodes = 4,
-            nSweeps = 4,
-            implSweep = "MIN-SR-S",
-            explSweep = "PIC",
-            nodeType="LEGENDRE",
-            quadType="RADAU-RIGHT",
-            theta=0,
-            sAdv=2.0,
         ),
     # Parallel stabilized PIMEX-SDC (SDC-PS): diagonal QDelta (MIN-SR-S, as in
     # the plain SDC schemes above) + Stiller's theta-term (theta/2) A_c^2 added

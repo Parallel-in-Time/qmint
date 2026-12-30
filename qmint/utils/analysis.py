@@ -191,8 +191,8 @@ IMEX_SCHEMES = {
             quadType="RADAU-RIGHT",
             theta="stiller",
         ),
-    # Stiller's Table 1 order-7 configuration: M=4 Radau points, K=8 sweeps
-    # (1 predictor + 7 correctors) with the two-stage SI1(2) -- A-/L-stable
+    # Stiller's approach : M=4 Radau points, K=4 sweeps
+    # (1 predictor + 4 correctors) with the two-stage SI1(2) -- A-/L-stable
     "SDC44-S2":
         dict(
             nNodes = 4,
